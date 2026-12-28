@@ -186,9 +186,6 @@ class OcrService:
                 self.store.ocr_patch(task["id"], status="interrupted", pause_requested=False,
                     error="OCR interrompu au redémarrage ; reprenez les images restantes.")
 
-    def pending(self):
-        return next((t for t in reversed(self.store.ocr_tasks()) if t['status'] == 'queued'), None)
-
     def check_source(self, task):
         path = self.library.resolve(task["path"])
         if fingerprint(path) != task["fingerprint"]:

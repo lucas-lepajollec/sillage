@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop reloading the whole translation history several times per second while idle. Finished episodes keep their full text, so an instance with a few dozen of them used a large share of one CPU core permanently. The worker now finds the next queued translation or OCR task through a status index, created automatically at startup. Queue order, settings, jobs and checkpoints are unchanged.
+
 ## 0.0.16 — 2026-11-14
 
 - Add explicit local English OCR for burned-in subtitles: crop/sample preview, contrast settings, single-episode or scoped batch queue, progress and durable pause/resume/cancel. Tesseract English is included in Docker; images remain local and no provider is called during extraction.
