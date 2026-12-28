@@ -74,31 +74,30 @@ class Worker:
 
     async def loop(self):
         while not self.stopping:
-            pending = [j for j in reversed(self.store.jobs()) if j["status"] == "queued"]
-            if not pending:
-                ocr = self.ocr.pending()
-                if ocr:
-                    await self.ocr.run(ocr['id'])
+            jid = self.store.next_queued("jobs")
+            if not jid:
+                tid = self.store.next_queued("ocr_tasks")
+                if tid:
+                    await self.ocr.run(tid)
                 else:
                     await asyncio.sleep(0.35)
                 continue
-            job = pending[0]
-            self.active = job["id"]
+            self.active = jid
             try:
-                await self.process(job["id"])
+                await self.process(jid)
             except JobPaused:
                 pass
             except asyncio.CancelledError:
-                current = self.store.job(job["id"])
-                self.store.patch(job["id"], status="paused" if current.get("pause_requested") or current["status"] in {"paused", "pausing"} else "interrupted",
+                current = self.store.job(jid)
+                self.store.patch(jid, status="paused" if current.get("pause_requested") or current["status"] in {"paused", "pausing"} else "interrupted",
                                  pause_requested=False)
                 raise
             except (ValueError, OSError) as exc:
                 # All provider errors are sanitized by the adapter. Never return arbitrary traceback/tool output.
                 safe = str(exc) if isinstance(exc, ValueError) else "Accès au fichier impossible : vérifiez les permissions et l’espace disque."
-                self.store.patch(job["id"], status="cancelled" if self.cancelled(job["id"]) else "error", error=safe[:500])
+                self.store.patch(jid, status="cancelled" if self.cancelled(jid) else "error", error=safe[:500])
             except Exception:
-                self.store.patch(job["id"], status="error", error="Le traitement a échoué. Les batches validés sont conservés ; vous pouvez réessayer.")
+                self.store.patch(jid, status="error", error="Le traitement a échoué. Les batches validés sont conservés ; vous pouvez réessayer.")
             finally:
                 self.active = None
 

@@ -46,6 +46,8 @@ class Store:
                     PRIMARY KEY(job,id));
                 CREATE TABLE IF NOT EXISTS fragment_checkpoints (job TEXT NOT NULL, id TEXT NOT NULL,
                     source_hash TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(job,id));
+                CREATE INDEX IF NOT EXISTS jobs_status ON jobs(json_extract(data,'$.status'));
+                CREATE INDEX IF NOT EXISTS ocr_tasks_status ON ocr_tasks(json_extract(data,'$.status'));
             """)
         os.chmod(self.path, 0o600)
 
@@ -146,6 +148,13 @@ class Store:
         with self.connect() as db:
             rows = db.execute("SELECT data FROM jobs ORDER BY rowid DESC").fetchall()
         return [json.loads(row[0]) for row in rows]
+
+    def next_queued(self, table: str) -> str | None:
+        # The idle worker asks this several times per second. Finished records hold
+        # whole episodes, so answer from the status index without reading them.
+        with self.connect() as db:
+            row = db.execute(f"SELECT id FROM {table} WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").fetchone()
+        return row[0] if row else None
 
     def ocr_tasks(self) -> list[dict]:
         with self.connect() as db:

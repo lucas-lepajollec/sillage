@@ -881,3 +881,57 @@ async def test_resume_old_all_checkpointed_ass_keeps_gradient_and_late_comment_w
     assert any('lettre par lettre' in warning for warning in preview['warnings'])
     assert any('checkpoints archivés' in warning for warning in result['warnings'])
     assert preview['stats']['translatable'] == len(valid)
+
+
+async def test_idle_worker_never_reloads_the_history(tmp_path, monkeypatch):
+    import asyncio
+    store = Store(tmp_path / 'config')
+    for number in range(3):
+        store.put_job({'id': f'done{number}', 'status': 'completed', 'path': 'x', 'cues': ['x' * 1000] * 100})
+    worker = Worker(store, MediaLibrary([tmp_path]))
+    handled, naps = [], []
+    async def process(jid):
+        handled.append(jid)
+        store.patch(jid, status='completed')
+    async def nap(delay):
+        naps.append(delay)
+        if len(naps) == 2:
+            for jid in ('older', 'newer'):
+                store.put_job({'id': jid, 'status': 'queued', 'path': jid})
+            store.patch('done1', status='queued')
+        if len(naps) == 4:
+            worker.stopping = True
+    def reload(*args):
+        raise AssertionError('The idle queue must not load every record.')
+    monkeypatch.setattr(worker, 'process', process)
+    monkeypatch.setattr(asyncio, 'sleep', nap)
+    monkeypatch.setattr(store, 'jobs', reload)
+    monkeypatch.setattr(store, 'ocr_tasks', reload)
+    await worker.loop()
+    # Creation order is preserved, including for an old job that is resumed.
+    assert handled == ['done1', 'older', 'newer']
+
+
+@pytest.mark.parametrize('table', ['jobs', 'ocr_tasks'])
+def test_queue_lookup_uses_the_status_index_on_an_existing_database(tmp_path, table):
+    store = Store(tmp_path / 'config')
+    with store.connect() as db:
+        db.execute(f'DROP INDEX IF EXISTS {table}_status')
+        db.executemany(f'INSERT INTO {table} VALUES(?,?)', [
+            ('z', '{"status": "completed"}'), ('b', '{"status": "queued"}'), ('a', '{"status": "queued"}')])
+    store = Store(tmp_path / 'config')
+    assert store.next_queued(table) == 'b'
+    statements = []
+    original = store.connect
+    from contextlib import contextmanager
+    @contextmanager
+    def traced():
+        with original() as db:
+            db.set_trace_callback(statements.append)
+            yield db
+            db.set_trace_callback(None)
+    store.connect = traced
+    store.next_queued(table)
+    with original() as db:
+        plan = ' '.join(row[3] for row in db.execute('EXPLAIN QUERY PLAN ' + statements[0]))
+    assert f'USING INDEX {table}_status' in plan and 'TEMP B-TREE' not in plan
